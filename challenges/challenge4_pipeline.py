@@ -29,7 +29,24 @@ def main(until: str | None = None) -> pl.DataFrame:
         limit = pl.lit(datetime.fromisoformat(until)).dt.replace_time_zone("UTC")
         events = events.filter(pl.col("ts") < limit)
     # TODO: clean -> check -> monthly_churn -> save to `clean` (create it) -> report.md
-    raise NotImplementedError("TODO")
+    clean_events = clean(events, users)
+    check(clean_events)
+    churn = monthly_churn(clean_events, users)
+
+    # Guardar en el bucket "clean" (crearlo si no existe)
+    from lib.connection import s3
+    if "clean" not in [b["Name"] for b in s3().list_buckets()["Buckets"]]:
+        s3().create_bucket(Bucket="clean")
+    upload_parquet(clean_events, "clean", "events.parquet")
+    upload_parquet(churn, "clean", "monthly_churn.parquet")
+
+    # Escribir report.md junto a este archivo
+    from pathlib import Path
+    lines = ["# Monthly churn", "", "| month | base | churned | rate |", "|---|---|---|---|"]
+    for r in churn.iter_rows(named=True):
+        lines.append(f"| {r['month']} | {r['base']} | {r['churned']} | {r['rate']:.2%} |")
+    Path("report.md").write_text("\n".join(lines) + "\n")
+    return churn
 
 
 if __name__ == "__main__":
